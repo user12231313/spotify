@@ -1,0 +1,86 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><title>Spotify</title>
+<style>
+body{margin:0;background:transparent;color:#F4F0FF;font:700 22px Manrope,Arial,sans-serif}
+#carte{margin:10px;width:520px;height:140px;box-sizing:border-box;padding:14px;display:flex;gap:18px;background:#100D18ee;border-top:2px solid #7629E8;clip-path:polygon(15px 0,100% 0,100% calc(100% - 15px),calc(100% - 15px) 100%,0 100%,0 15px);transition:opacity .5s}
+img{width:112px;height:112px}
+#texte{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:6px}
+#titre,#artiste{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#artiste{color:#9690A5;font-size:18px}
+#fond{height:4px;background:#24113F;margin-top:8px}
+#barre{height:100%;width:0;background:#A855F7}
+#temps{display:flex;justify-content:space-between;font:14px monospace;color:#D8B4FE}
+</style>
+<div id="connexion" style="display:none;padding:20px;background:#100D18"><input id="cid" placeholder="Client ID Spotify" size="34"> <button id="ok">Connecter</button><div id="msg"></div></div>
+<div id="carte" style="opacity:0"><img id="image" alt=""><div id="texte"><div id="titre"></div><div id="artiste"></div><div id="fond"><div id="barre"></div></div><div id="temps"><span id="pos"></span><span id="duree"></span></div></div></div>
+<script>
+const $ = i => document.getElementById(i);
+let m = {}, recu = 0;
+const mmss = ms => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2, '0');
+const retour = location.origin + location.pathname, L = localStorage;
+let jeton = '', fin = 0;
+const b64 = o => btoa(String.fromCharCode(...new Uint8Array(o))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const hasard = () => b64(crypto.getRandomValues(new Uint8Array(64)));
+function ecranConnexion(texte = '') {
+  $('connexion').style.display = 'block';
+  $('cid').value = L.getItem('cid') || '';
+  $('msg').textContent = texte;
+}
+$('ok').onclick = async () => {
+  L.setItem('cid', $('cid').value.trim());
+  L.setItem('verif', hasard()); L.setItem('etat', hasard());
+  const defi = b64(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(L.getItem('verif'))));
+  location.href = 'https://accounts.spotify.com/authorize?' + new URLSearchParams({
+    client_id: L.getItem('cid'), response_type: 'code', redirect_uri: retour, state: L.getItem('etat'),
+    scope: 'user-read-currently-playing', code_challenge_method: 'S256', code_challenge: defi });
+};
+async function demander(donnees) {
+  const r = await fetch('https://accounts.spotify.com/api/token', { method: 'POST', body: new URLSearchParams({ client_id: L.getItem('cid'), ...donnees }) });
+  const d = await r.json();
+  if (!r.ok) {
+    if (d.error === 'invalid_grant') L.removeItem('refresh');
+    throw new Error(d.error);
+  }
+  jeton = d.access_token; fin = Date.now() + (d.expires_in - 60) * 1000;
+  if (d.refresh_token) L.setItem('refresh', d.refresh_token);
+}
+async function maj() {
+  let attente = 3000;
+  try {
+    if (Date.now() > fin) await demander({ grant_type: 'refresh_token', refresh_token: L.getItem('refresh') });
+    const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: { Authorization: 'Bearer ' + jeton } });
+    if (r.status === 429) attente = (Number(r.headers.get('Retry-After')) || 30) * 1000;
+    else if (r.status === 401) fin = 0;
+    else if (r.ok) {
+      const d = r.status === 200 ? await r.json() : {}, t = d.item;
+      m = t && t.album ? { titre: t.name, artiste: t.artists.map(a => a.name).join(', '), image: t.album.images[0]?.url || '', position: d.progress_ms, duree: t.duration_ms, joue: d.is_playing } : {};
+      recu = Date.now();
+    }
+  } catch (e) {
+    if (!L.getItem('refresh')) return ecranConnexion('Reconnecte Spotify.');
+  }
+  $('carte').style.opacity = m.titre ? 1 : 0;
+  if (m.titre) {
+    $('titre').textContent = m.titre;
+    $('artiste').textContent = m.artiste;
+    $('duree').textContent = mmss(m.duree);
+    if ($('image').getAttribute('src') !== m.image) $('image').src = m.image;
+  }
+  setTimeout(maj, attente);
+}
+setInterval(() => {
+  if (!m.titre) return;
+  const p = Math.min(m.duree, m.position + (m.joue ? Date.now() - recu : 0));
+  $('pos').textContent = mmss(p);
+  $('barre').style.width = p / m.duree * 100 + '%';
+}, 500);
+async function demarrer() {
+  const q = new URLSearchParams(location.search);
+  if (q.has('code') && q.get('state') === L.getItem('etat')) {
+    try { await demander({ grant_type: 'authorization_code', code: q.get('code'), redirect_uri: retour, code_verifier: L.getItem('verif') }); }
+    catch (e) { return ecranConnexion('Échec de la connexion : ' + e.message); }
+    history.replaceState(null, '', retour);
+  }
+  if (L.getItem('refresh')) maj(); else ecranConnexion();
+}
+demarrer();
+</script>
