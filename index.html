@@ -11,6 +11,7 @@ img{width:112px;height:112px}
 #temps{display:flex;justify-content:space-between;font:14px monospace;color:#D8B4FE}
 </style>
 <div id="connexion" style="display:none;padding:20px;background:#100D18"><input id="cid" placeholder="Client ID Spotify" size="34"> <button id="ok">Connecter</button><div id="msg"></div></div>
+<div id="diag" style="padding:8px;background:#000;color:#fff;font-size:18px">Chargement…</div>
 <div id="carte" style="opacity:0"><img id="image" alt=""><div id="texte"><div id="titre"></div><div id="artiste"></div><div id="fond"><div id="barre"></div></div><div id="temps"><span id="pos"></span><span id="duree"></span></div></div></div>
 <script>
 const $ = i => document.getElementById(i);
@@ -21,6 +22,7 @@ let jeton = '', fin = 0;
 const b64 = o => btoa(String.fromCharCode(...new Uint8Array(o))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 const hasard = () => b64(crypto.getRandomValues(new Uint8Array(64)));
 function ecranConnexion(texte = '') {
+  $('diag').style.display = 'none';
   $('connexion').style.display = 'block';
   $('cid').value = L.getItem('cid') || '';
   $('msg').textContent = texte;
@@ -45,6 +47,7 @@ async function demander(donnees) {
 }
 async function maj() {
   let attente = 3000;
+  let note = '';
   try {
     if (Date.now() > fin) await demander({ grant_type: 'refresh_token', refresh_token: L.getItem('refresh') });
     const r = await fetch('https://api.spotify.com/v1/me/player/currently-playing', { headers: { Authorization: 'Bearer ' + jeton } });
@@ -54,10 +57,15 @@ async function maj() {
       const d = r.status === 200 ? await r.json() : {}, t = d.item;
       m = t && t.album ? { titre: t.name, artiste: t.artists.map(a => a.name).join(', '), image: t.album.images[0]?.url || '', position: d.progress_ms, duree: t.duration_ms, joue: d.is_playing } : {};
       recu = Date.now();
+      if (!m.titre) note = 'Connecté, mais Spotify ne signale aucune musique (code ' + r.status + ').';
     }
+    if (!r.ok) note = 'Erreur Spotify ' + r.status + ' : ' + (await r.text()).slice(0, 200);
   } catch (e) {
+    note = 'Erreur : ' + e.message;
     if (!L.getItem('refresh')) return ecranConnexion('Reconnecte Spotify.');
   }
+  $('diag').textContent = note;
+  $('diag').style.display = note ? 'block' : 'none';
   $('carte').style.opacity = m.titre ? 1 : 0;
   if (m.titre) {
     $('titre').textContent = m.titre;
